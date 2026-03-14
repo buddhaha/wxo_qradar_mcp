@@ -186,6 +186,26 @@ Select **QRadar_Security_Agent** and try:
             └── tools.py                  # 4 MCP tools (get/delete/discover/execute)
 ```
 
+## Modifications to the upstream QRadar MCP server
+
+The `docker/qradar-mcp-server/src/` directory is tracked in this repo with the following changes applied on top of [IBM/qradar-mcp-server](https://github.com/IBM/qradar-mcp-server):
+
+### `src/auth.py`
+Added Basic Auth support alongside the existing SEC token mode. Priority: SEC token (`QRADAR_API_TOKEN`) if set, otherwise Basic Auth (`QRADAR_USERNAME` + `QRADAR_PASSWORD`).
+
+```python
+# Basic auth header generated as:
+Authorization: Basic base64(QRADAR_USERNAME:QRADAR_PASSWORD)
+```
+
+### `src/config.py`
+Added `QRADAR_USERNAME` and `QRADAR_PASSWORD` env var reading. Both are passed to `QRadarAuth` via the `headers` property.
+
+### `src/client.py`
+Added `username` and `password` constructor parameters, forwarded to `QRadarConfig`.
+
+---
+
 ## Notes
 
 - `network_mode: "host"` is Linux-only — the docker-compose uses port mapping instead, and WXO reaches the MCP server via `host.docker.internal:8008`
