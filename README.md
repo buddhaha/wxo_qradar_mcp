@@ -1,6 +1,6 @@
-# WatsonX Orchestrate + QRadar MCP Demo
+# WatsonX Orchestrate + QRadar MCP Demo (SaaS)
 
-Local demo connecting **WatsonX Orchestrate Developer Edition** to the **IBM QRadar MCP server** running in Docker. The MCP server reaches the QRadar API over VPN using Basic Auth (username/password).
+Connecting **WatsonX Orchestrate SaaS** to the **IBM QRadar MCP server** running locally in Docker. The MCP server reaches the QRadar API over VPN using Basic Auth, and is exposed to IBM Cloud via an ngrok tunnel.
 
 ![Agent in wxo integrated to Qradar](img/wxo_mcp_qradar.png)
 
@@ -12,8 +12,10 @@ MacBook Host
 ├── Docker: qradar-mcp-server (port 8008)
 │   ├── Basic auth to QRadar (QRADAR_USERNAME + QRADAR_PASSWORD)
 │   └── Bearer auth for MCP endpoint (MCP_API_KEY)
-└── Docker: WXO Developer Edition
-    └── Calls MCP tools via http://host.docker.internal:8008/sse
+├── ngrok tunnel ─────────────────────────────────► IBM Cloud
+│   └── https://<random>.ngrok-free.app → localhost:8008
+└── WXO SaaS (IBM Cloud)
+    └── Calls MCP tools via https://<random>.ngrok-free.app/mcp
 ```
 
 ## Prerequisites
@@ -21,6 +23,7 @@ MacBook Host
 - Docker (Rancher Desktop or Colima)
 - Python 3.11 venv with `ibm-watsonx-orchestrate` installed
 - VPN connected (for QRadar access)
+- [ngrok](https://ngrok.com) account and CLI installed (`brew install ngrok`)
 
 ---
 
@@ -33,8 +36,7 @@ cp .env.template .env
 ```
 
 ```
-# WatsonX Orchestrate Developer Edition
-WO_DEVELOPER_EDITION_SOURCE=orchestrate
+# WatsonX Orchestrate SaaS
 WO_INSTANCE=<your-wxo-instance-url>
 WO_API_KEY=<your-wxo-api-key>
 
@@ -45,6 +47,7 @@ QRADAR_PASSWORD=<your-password>
 QRADAR_VERIFY_SSL=false
 
 # MCP server Bearer token — WXO authenticates to the MCP server with this
+# Generate with: openssl rand -base64 32
 MCP_API_KEY=<choose-a-secure-random-key>
 ```
 
@@ -81,57 +84,79 @@ curl -X POST http://localhost:8008/tools/call \
 
 ---
 
-## Step 3 — Start WatsonX Orchestrate Developer Edition
+## Step 3 — Expose the MCP server via ngrok
 
-In a terminal (with venv activated):
+SaaS WXO runs in IBM Cloud and cannot reach `localhost`. Use ngrok to create a public HTTPS tunnel:
 
 ```bash
-source venv/bin/activate
-orchestrate env activate local
-orchestrate server start --env-file=.env
+ngrok http 8008
 ```
 
-Wait for: `Orchestrate services initialized successfully`
+Note the forwarding URL — it looks like `https://<random>.ngrok-free.app`. You will use this in Steps 4 and 5.
+
+> Keep this terminal open for the duration of the demo. The URL changes every time ngrok restarts (unless you have a paid ngrok account with a static domain).
 
 ---
 
-## Step 4 — Register the MCP connection
-
-In a new terminal tab:
+## Step 4 — Connect the ADK to WXO SaaS
 
 ```bash
 source venv/bin/activate
-orchestrate env activate local
+orchestrate env activate remote
+```
 
+> If `remote` env doesn't exist yet, create it:
+> ```bash
+> orchestrate env add remote --url <WO_INSTANCE> --api-key <WO_API_KEY>
+> orchestrate env activate remote
+> ```
+
+---
+
+## Step 5 — Register the MCP connection
+
+```bash
 # Create connection entry
 orchestrate connections add --app-id qradar-mcp-conn
 
-# Configure as bearer auth
+# Configure as bearer auth for both draft and live environments
 orchestrate connections configure \
   --app-id qradar-mcp-conn \
   --kind bearer \
   --type team \
   --env draft \
-  --url http://host.docker.internal:8008
+  --url https://<random>.ngrok-free.app
 
-# Set the bearer token
+orchestrate connections configure \
+  --app-id qradar-mcp-conn \
+  --kind bearer \
+  --type team \
+  --env live \
+  --url https://<random>.ngrok-free.app
+
+# Set the bearer token for both environments
 orchestrate connections set-credentials \
   --app-id qradar-mcp-conn \
   --env draft \
+  --token <MCP_API_KEY>
+
+orchestrate connections set-credentials \
+  --app-id qradar-mcp-conn \
+  --env live \
   --token <MCP_API_KEY>
 ```
 
 ---
 
-## Step 5 — Import the QRadar MCP toolkit
+## Step 6 — Import the QRadar MCP toolkit
 
 ```bash
 orchestrate toolkits add \
   --kind mcp \
   --name qradar-toolkit \
   --description "IBM QRadar SIEM tools via MCP" \
-  --url http://host.docker.internal:8008/sse \
-  --transport sse \
+  --url https://<random>.ngrok-free.app/mcp \
+  --transport streamable_http \
   --app-id qradar-mcp-conn
 ```
 
@@ -143,7 +168,7 @@ orchestrate toolkits list
 
 ---
 
-## Step 6 — Import and deploy the QRadar agent
+## Step 7 — Import and deploy the QRadar agent
 
 ```bash
 orchestrate agents import -f adk-project/agents/qradar-agent.yaml
@@ -152,13 +177,9 @@ orchestrate agents deploy -n QRadar_Security_Agent
 
 ---
 
-## Step 7 — Start the chat UI
+## Step 8 — Open WXO SaaS and test
 
-```bash
-orchestrate chat start
-```
-
-Select **QRadar_Security_Agent** and try:
+Open your WXO SaaS instance in the browser, select **QRadar_Security_Agent** and try:
 
 - "Show me the latest open offenses"
 - "Get offenses with severity above 7"
@@ -171,20 +192,23 @@ Select **QRadar_Security_Agent** and try:
 ```
 .
 ├── .env                                    # Credentials (never commit)
+├── .env.template                           # Credentials template
 ├── adk-project/
 │   └── agents/
 │       └── qradar-agent.yaml              # QRadar Security Agent definition
 └── docker/
     └── qradar-mcp-server/
-        ├── Dockerfile                     # Built from cloned GitHub source
         ├── docker-compose.yml             # Runs MCP server on port 8008
-        └── src/                           # MCP server source (cloned from GitHub)
+        ├── qradar-mcp-server/             # Cloned from GitHub (gitignored)
+        └── src/                           # Modified MCP server source (tracked)
             ├── server.py                  # HTTP/SSE server + Bearer auth
             ├── config.py                  # Env var loading (SEC token or Basic auth)
             ├── auth.py                    # Auth header builder
             ├── client.py                  # QRadar REST API client
             └── tools.py                  # 4 MCP tools (get/delete/discover/execute)
 ```
+
+---
 
 ## Modifications to the upstream QRadar MCP server
 
@@ -204,10 +228,64 @@ Added `QRADAR_USERNAME` and `QRADAR_PASSWORD` env var reading. Both are passed t
 ### `src/client.py`
 Added `username` and `password` constructor parameters, forwarded to `QRadarConfig`.
 
+### `src/server.py`
+Added **Streamable HTTP** transport at `/mcp` using `StreamableHTTPSessionManager`. WXO SaaS uses this newer MCP transport — the upstream server only exposes `/sse` (SSE transport), which WXO rejects with HTTP 400.
+
+---
+
+## Troubleshooting
+
+### "The connections qradar-mcp-conn are not fully configured"
+
+WXO has two environments: **draft** (used during toolkit import) and **live** (used by deployed agents). Both must be configured independently.
+
+If you see this error in the agent chat, the `live` environment credentials are missing. Fix:
+
+```bash
+orchestrate connections configure \
+  --app-id qradar-mcp-conn \
+  --kind bearer \
+  --type team \
+  --env live \
+  --url https://<random>.ngrok-free.app
+
+orchestrate connections set-credentials \
+  --app-id qradar-mcp-conn \
+  --env live \
+  --token <MCP_API_KEY>
+```
+
+Verify both environments show ✅:
+
+```bash
+orchestrate connections list
+```
+
+### ngrok URL changed after restart
+
+If ngrok restarts, its URL changes (free tier). Update the connection URL for both environments and re-import the toolkit:
+
+```bash
+# Update connection URL
+orchestrate connections configure --app-id qradar-mcp-conn --kind bearer --type team --env draft --url https://<new-url>.ngrok-free.app
+orchestrate connections configure --app-id qradar-mcp-conn --kind bearer --type team --env live  --url https://<new-url>.ngrok-free.app
+
+# Re-import toolkit with new URL
+orchestrate toolkits delete --name qradar-toolkit
+orchestrate toolkits add \
+  --kind mcp \
+  --name qradar-toolkit \
+  --description "IBM QRadar SIEM tools via MCP" \
+  --url https://<new-url>.ngrok-free.app/mcp \
+  --transport streamable_http \
+  --app-id qradar-mcp-conn
+```
+
 ---
 
 ## Notes
 
-- `network_mode: "host"` is Linux-only — the docker-compose uses port mapping instead, and WXO reaches the MCP server via `host.docker.internal:8008`
+- `network_mode: "host"` is Linux-only — docker-compose uses port mapping, MCP server listens on host port **8008**
 - The MCP server supports two QRadar auth modes: SEC token (`QRADAR_API_TOKEN`) or Basic auth (`QRADAR_USERNAME` + `QRADAR_PASSWORD`)
-- Port 8001 was already in use (Lima/WXO), so the MCP server is mapped to **8008** on the host
+- ngrok free tier assigns a random URL on each restart — update the connection and toolkit URL if ngrok restarts
+- WXO connections must be configured for **both** `draft` and `live` environments — `draft` is used when importing toolkits, `live` is used by deployed agents

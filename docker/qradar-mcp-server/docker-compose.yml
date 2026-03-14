@@ -1,7 +1,7 @@
 services:
   qradar-mcp-server:
     build:
-      context: ./qradar-mcp-server
+      context: .
       dockerfile: Dockerfile
     container_name: qradar-mcp-server
     env_file:

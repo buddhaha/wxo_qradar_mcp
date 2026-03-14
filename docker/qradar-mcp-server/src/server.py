@@ -71,39 +71,48 @@ def _check_auth(request) -> bool:
 
 
 async def main_http(host: str = "0.0.0.0", port: int = 8001):
-    """Run server in HTTP/SSE mode (for containers, web clients)."""
+    """Run server in HTTP mode (SSE + streamable HTTP) for containers and web clients."""
     from mcp.server.sse import SseServerTransport
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from starlette.applications import Starlette
     from starlette.routing import Route, Mount
-    from starlette.responses import JSONResponse
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse, Response
     import uvicorn
 
     auth_required = bool(MCP_API_KEY)
     logger.info(f"QRadar MCP Server [HTTP] - 4 tools, 728 endpoints on {host}:{port}")
     logger.info(f"  API key authentication: {'ENABLED' if auth_required else 'LOCKED — MCP_API_KEY not set, ALL requests will be rejected with HTTP 401'}")
-    
-    sse = SseServerTransport("/messages/")
 
     _UNAUTHORIZED = JSONResponse(
         {"error": "Unauthorized. Provide Authorization: Bearer <MCP_API_KEY> header."},
         status_code=401,
     )
 
-    # --- MCP SSE handlers (auth checked inline — BaseHTTPMiddleware
-    #     is incompatible with raw ASGI SSE streaming) ---
-    async def handle_sse(request):
+    # --- Streamable HTTP transport (used by WXO SaaS) ---
+    session_manager = StreamableHTTPSessionManager(
+        app=server,
+        json_response=False,
+        stateless=True,
+    )
+
+    async def handle_mcp(request: Request):
+        if not _check_auth(request):
+            return _UNAUTHORIZED
+        await session_manager.handle_request(request.scope, request.receive, request._send)
+
+    # --- Legacy SSE transport (kept for local dev edition) ---
+    sse = SseServerTransport("/messages/")
+
+    async def handle_sse(request: Request):
         if not _check_auth(request):
             return _UNAUTHORIZED
         async with sse.connect_sse(request.scope, request.receive, request._send) as streams:
             await server.run(streams[0], streams[1], server.create_initialization_options())
-    
-    async def handle_messages(request):
-        if not _check_auth(request):
-            return _UNAUTHORIZED
-        await sse.handle_post_message(request.scope, request.receive, request._send)
-    
+        return Response()
+
     # --- Health ---
-    async def health(request):
+    async def health(request: Request):
         return JSONResponse({
             "status": "healthy",
             "mode": "http",
@@ -113,44 +122,37 @@ async def main_http(host: str = "0.0.0.0", port: int = 8001):
         })
 
     # --- Direct REST API endpoints ---
-    async def list_tools_api(request):
-        """Return list of available tools."""
+    async def list_tools_api(request: Request):
         if not _check_auth(request):
             return _UNAUTHORIZED
         tools_list = [
-            {
-                "name": t.name,
-                "description": t.description,
-                "inputSchema": t.inputSchema
-            }
+            {"name": t.name, "description": t.description, "inputSchema": t.inputSchema}
             for t in TOOLS
         ]
         return JSONResponse({"tools": tools_list})
-    
-    async def call_tool_api(request):
-        """Execute a tool and return result."""
+
+    async def call_tool_api(request: Request):
         if not _check_auth(request):
             return _UNAUTHORIZED
         try:
             body = await request.json()
             tool_name = body.get("name")
             arguments = body.get("arguments", {})
-            
             from .client import QRadarClient
             client = QRadarClient(
                 host=arguments.get("qradar_host"),
                 api_token=arguments.get("qradar_token")
             )
             result = await execute_tool(client, tool_name, arguments)
-            
             return JSONResponse({"result": result})
         except SystemExit:
-            return JSONResponse({"error": "QRadar credentials not provided. Pass qradar_host and qradar_token in arguments."}, status_code=400)
+            return JSONResponse({"error": "QRadar credentials not provided."}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": str(e)}, status_code=500)
 
     app = Starlette(
         routes=[
+            Route("/mcp", endpoint=handle_mcp, methods=["GET", "POST", "DELETE"]),
             Route("/sse", endpoint=handle_sse),
             Mount("/messages/", app=sse.handle_post_message),
             Route("/health", endpoint=health),
@@ -158,10 +160,11 @@ async def main_http(host: str = "0.0.0.0", port: int = 8001):
             Route("/tools/call", endpoint=call_tool_api, methods=["POST"]),
         ],
     )
-    
-    config = uvicorn.Config(app, host=host, port=port, log_level="info")
-    server_instance = uvicorn.Server(config)
-    await server_instance.serve()
+
+    async with session_manager.run():
+        config = uvicorn.Config(app, host=host, port=port, log_level="info")
+        server_instance = uvicorn.Server(config)
+        await server_instance.serve()
 
 
 def main():
