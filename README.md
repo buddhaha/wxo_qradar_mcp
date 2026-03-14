@@ -2,7 +2,7 @@
 
 Connecting **WatsonX Orchestrate SaaS** to the **IBM QRadar MCP server** running locally in Docker. The MCP server reaches the QRadar API over VPN using Basic Auth, and is exposed to IBM Cloud via an ngrok tunnel.
 
-![Agent in wxo integrated to Qradar](img/wxo_mcp_qradar.png)
+![Agent in wxo integrated to Qradar](img/wxo_qradar_mcp_saas.png)
 
 ## Architecture
 
