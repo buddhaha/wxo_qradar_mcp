@@ -2,4 +2,11 @@
 .bob/
 .claude/
 venv/
+
+# QRadar MCP server — cloned from https://github.com/IBM/qradar-mcp-server
+# Clone into: docker/qradar-mcp-server/qradar-mcp-server/
 docker/qradar-mcp-server/qradar-mcp-server/
+docker/qradar-mcp-server/src/
+docker/qradar-mcp-server/Dockerfile
+docker/qradar-mcp-server/requirements.txt
+docker/qradar-mcp-server/run.py
