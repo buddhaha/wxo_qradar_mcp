@@ -1,0 +1,19 @@
+services:
+  qradar-mcp-server:
+    build:
+      context: ./qradar-mcp-server
+      dockerfile: Dockerfile
+    container_name: qradar-mcp-server
+    env_file:
+      - ../../.env
+    # Mac: network_mode: "host" is Linux-only.
+    # WXO (running in Docker) reaches this via host.docker.internal:8008
+    ports:
+      - "8008:8001"
+    environment:
+      - QRADAR_HOST=${QRADAR_HOST}
+      - QRADAR_USERNAME=${QRADAR_USERNAME}
+      - QRADAR_PASSWORD=${QRADAR_PASSWORD}
+      - QRADAR_VERIFY_SSL=${QRADAR_VERIFY_SSL:-false}
+      - MCP_API_KEY=${MCP_API_KEY}
+    restart: unless-stopped

@@ -1,0 +1,5 @@
+.env
+.bob/
+.claude/
+venv/
+docker/qradar-mcp-server/qradar-mcp-server/
