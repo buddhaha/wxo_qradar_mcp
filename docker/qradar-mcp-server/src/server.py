@@ -1,7 +1,7 @@
 """
 QRadar MCP Server
 
-4 tools covering all 728 QRadar API v26.0 endpoints.
+Generic QRadar API tools plus SOC workflow and threat-intel helpers.
 Supports both stdio (for Claude Desktop) and HTTP/SSE (for containers/web).
 """
 
@@ -22,6 +22,7 @@ server = Server("qradar-mcp-server")
 
 # API key for HTTP mode
 MCP_API_KEY = os.environ.get("MCP_API_KEY", "")
+TOOL_COUNT = len(TOOLS)
 
 
 @server.list_tools()
@@ -49,7 +50,7 @@ async def call_tool(name: str, arguments: dict) -> list:
 
 async def main_stdio():
     """Run server in stdio mode (for Claude Desktop, local CLI)."""
-    logger.info("QRadar MCP Server [STDIO] - 4 tools, 728 endpoints")
+    logger.info(f"QRadar MCP Server [STDIO] - {TOOL_COUNT} tools available")
     
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
@@ -81,7 +82,7 @@ async def main_http(host: str = "0.0.0.0", port: int = 8001):
     import uvicorn
 
     auth_required = bool(MCP_API_KEY)
-    logger.info(f"QRadar MCP Server [HTTP] - 4 tools, 728 endpoints on {host}:{port}")
+    logger.info(f"QRadar MCP Server [HTTP] - {TOOL_COUNT} tools available on {host}:{port}")
     logger.info(f"  API key authentication: {'ENABLED' if auth_required else 'LOCKED — MCP_API_KEY not set, ALL requests will be rejected with HTTP 401'}")
 
     _UNAUTHORIZED = JSONResponse(
@@ -116,8 +117,7 @@ async def main_http(host: str = "0.0.0.0", port: int = 8001):
         return JSONResponse({
             "status": "healthy",
             "mode": "http",
-            "tools": 4,
-            "endpoints": 728,
+            "tools": TOOL_COUNT,
             "auth_required": auth_required,
         })
 

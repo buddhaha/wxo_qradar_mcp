@@ -2,6 +2,8 @@
 .bob/
 .claude/
 venv/
+__pycache__/
+*.pyc
 
 # QRadar MCP server — cloned from https://github.com/IBM/qradar-mcp-server
 # src/ is tracked (contains local modifications — see README)
